@@ -10,18 +10,30 @@ enum BatteryReading {
 struct ChargingPolicy {
     private(set) var requested = false
     private(set) var stopping = false
+    private var restoringPictureInPicture = false
     mutating func start(powered: Bool) -> Bool {
         guard !stopping else { return false }
-        requested = powered
+        requested = requested || powered
         return requested
     }
-    mutating func updatePower(_ powered: Bool) -> Bool {
-        if !powered { requested = false }
-        return requested
+    func shouldStopForUnplug(isUnplugged: Bool, pictureInPicturePending: Bool) -> Bool {
+        isUnplugged && !stopping && (requested || pictureInPicturePending)
     }
-    mutating func stop(pictureInPicturePending: Bool = false) {
+    mutating func willRestorePictureInPicture() {
+        restoringPictureInPicture = requested && !stopping
+    }
+    mutating func shouldReopenRestoredPictureInPicture(isUnplugged: Bool) -> Bool {
+        defer { restoringPictureInPicture = false }
+        return restoringPictureInPicture && requested && !isUnplugged
+    }
+    func shouldCheckPower(inForeground: Bool) -> Bool { inForeground || requested }
+    @discardableResult
+    mutating func stop(pictureInPicturePending: Bool = false) -> Bool {
+        let beganClosing = pictureInPicturePending && !stopping
+        restoringPictureInPicture = false
         requested = false
         stopping = pictureInPicturePending
+        return beganClosing
     }
     mutating func didStopPictureInPicture() { stopping = false }
 }

@@ -19,17 +19,19 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
     private var observation: NSKeyValueObservation?
     private var itemObservation: NSKeyValueObservation?
     private var suspensionObservation: NSKeyValueObservation?
-    private var powerObservation: Any?
-    private var foregroundBatteryTimer: Timer?
+    private var batteryTimer: Timer?
     private var stopTask: UIBackgroundTaskIdentifier = .invalid
+    private var stopFallback: Task<Void, Never>?
     private var stopReason = L("Stopped. Your usual Auto-Lock settings apply.")
     private var attempt = false
     private let logger = Logger(subsystem: "local.chargeunlock.ios", category: "playback")
 
     var powered: Bool { [.charging, .full].contains(UIDevice.current.batteryState) }
+    private var unplugged: Bool { UIDevice.current.batteryState == .unplugged }
     var batteryText: String { BatteryReading.percentageText(UIDevice.current.batteryLevel) }
     var powerText: String { UIDevice.current.batteryState == .full ? L("Fully charged") : powered ? L("Charging") : L("Not plugged in") }
     var active: Bool { pip?.isPictureInPictureActive == true }
+    private var hasPictureInPicture: Bool { active || pip?.isPictureInPictureSuspended == true }
 
     override private init() {
         super.init()
@@ -55,15 +57,26 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
             status(L("Picture in Picture is unavailable on this device."))
             return
         }
-        pip = AVPictureInPictureController(playerLayer: layer)
+        pip = AVPictureInPictureController(contentSource: .init(playerLayer: layer))
         pip?.delegate = self
         pip?.canStartPictureInPictureAutomaticallyFromInline = true
         pip?.requiresLinearPlayback = true
-        observation = pip?.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak self] _, _ in
-            Task { @MainActor in self?.attemptStart() }
+        observation = pip?.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak self] controller, _ in
+            let controllerID = ObjectIdentifier(controller)
+            Task { @MainActor in
+                guard let self, self.pip.map(ObjectIdentifier.init) == controllerID else { return }
+                self.attemptStart()
+            }
         }
-        suspensionObservation = pip?.observe(\.isPictureInPictureSuspended, options: [.new]) { [weak self] _, _ in
-            Task { @MainActor in self?.powerChanged() }
+        suspensionObservation = pip?.observe(\.isPictureInPictureSuspended, options: [.new]) { [weak self] controller, _ in
+            let controllerID = ObjectIdentifier(controller)
+            Task { @MainActor in
+                guard let self, self.pip.map(ObjectIdentifier.init) == controllerID else { return }
+                if self.policy.stopping, self.active, self.pip?.isPictureInPictureSuspended == false {
+                    self.pip?.stopPictureInPicture()
+                }
+                self.powerChanged()
+            }
         }
         attemptStart()
     }
@@ -71,15 +84,14 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
     func start() async throws {
         Diagnostics.record("start_requested")
         guard !policy.stopping else { throw PlaybackError.stopping }
-        guard powered else {
-            stop(reason: L("No power detected. Please plug in first."))
-            throw PlaybackError.notPowered
-        }
-        guard !policy.requested else { return }
+        guard !policy.requested, !hasPictureInPicture else { return }
+        guard powered else { throw PlaybackError.notPowered }
         guard let url = Bundle.main.url(forResource: "KeepAwake", withExtension: "mp4") else { throw PlaybackError.missingVideo }
+        if pip == nil { attach() }
         let requestID = UUID()
         preparationID = requestID
         _ = policy.start(powered: true)
+        updateBatteryTimer(inForeground: UIApplication.shared.applicationState == .active)
         status(L("Preparing charging display…"))
         updateBatteryOverlay()
         do {
@@ -98,7 +110,8 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
                 })
             }
             // A stop or unplug during asynchronous preparation must never restart playback.
-            guard preparationID == requestID, policy.requested, powered else { return }
+            guard preparationID == requestID, policy.requested else { return }
+            if unplugged { powerChanged(); return }
             item.videoComposition = composition
             let audio = AVAudioSession.sharedInstance()
             try audio.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
@@ -113,9 +126,6 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
                 }
             }
             player.preventsDisplaySleepDuringVideoPlayback = true
-            powerObservation = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 600), queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.powerChanged() }
-            }
             player.play()
             status(L("Starting Picture in Picture… Please wait."))
             attemptStart()
@@ -126,7 +136,7 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
     }
 
     private func attemptStart() {
-        guard policy.requested, powered, !attempt, !active,
+        guard policy.requested, powered, looper != nil, !attempt, !hasPictureInPicture,
               UIApplication.shared.applicationState == .active,
               layer.superlayer != nil, pip?.isPictureInPicturePossible == true else { return }
         attempt = true
@@ -137,30 +147,45 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
         Diagnostics.record("stop_requested")
         preparationID = UUID()
         stopReason = reason
-        policy.stop(pictureInPicturePending: policy.stopping || active || attempt)
+        let beganClosing = policy.stop(pictureInPicturePending: policy.stopping || hasPictureInPicture || attempt)
         pip?.canStartPictureInPictureAutomaticallyFromInline = false
         player.preventsDisplaySleepDuringVideoPlayback = false
-        if let powerObservation {
-            player.removeTimeObserver(powerObservation)
-            self.powerObservation = nil
-        }
+        updateBatteryTimer(inForeground: UIApplication.shared.applicationState == .active)
         guard policy.stopping else { finishStopping(); return }
+        if beganClosing {
+            stopFallback?.cancel()
+            stopFallback = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard !Task.isCancelled else { return }
+                self?.detachPictureInPictureSource()
+            }
+        }
         // PiP dismissal is asynchronous; retain background execution until its delegate confirms closure.
         if stopTask == .invalid {
             stopTask = UIApplication.shared.beginBackgroundTask(withName: "Close Picture in Picture") { [weak self] in
-                Task { @MainActor in
-                    guard let self else { return }
-                    self.player.pause()
-                    self.endStopTask()
-                    self.status(L("Playback paused, but PiP has not closed. Unlock and try stopping again."))
-                }
+                Task { @MainActor in self?.detachPictureInPictureSource() }
             }
         }
         status(L("Closing Picture in Picture…"))
         pip?.stopPictureInPicture()
     }
 
+    private func detachPictureInPictureSource() {
+        guard policy.stopping else { return }
+        let controller = pip
+        observation = nil
+        suspensionObservation = nil
+        pip = nil
+        controller?.delegate = nil
+        // AVKit ends PiP when its source is no longer available to display.
+        controller?.contentSource = nil
+        Diagnostics.record("pip_stop_source_detached")
+        finishStopping()
+    }
+
     private func finishStopping() {
+        stopFallback?.cancel()
+        stopFallback = nil
         policy.didStopPictureInPicture()
         attempt = false
         player.pause()
@@ -197,31 +222,40 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
     @objc private func powerChanged() {
         Diagnostics.record("power_or_playback_changed", onlyIfChanged: true)
         updateBatteryOverlay()
-        if !powered && (policy.requested || active || attempt) && !policy.stopping {
+        if policy.shouldStopForUnplug(isUnplugged: unplugged, pictureInPicturePending: hasPictureInPicture || attempt) {
             stop(reason: L("Unplugged. Keep Awake stopped."))
+        } else {
+            attemptStart()
         }
         onChange?()
     }
     @objc private func didActivate() {
         if policy.stopping {
-            if !active && !attempt { finishStopping() }
+            if !hasPictureInPicture && !attempt { finishStopping() }
             else { stop(reason: stopReason) }
         }
         refreshForegroundBattery()
-        attemptStart()
     }
     func refreshForegroundBattery() {
         powerChanged()
-        guard UIApplication.shared.applicationState == .active, foregroundBatteryTimer == nil else { return }
+        updateBatteryTimer(inForeground: UIApplication.shared.applicationState == .active)
+    }
+    private func updateBatteryTimer(inForeground: Bool) {
+        guard policy.shouldCheckPower(inForeground: inForeground) else {
+            batteryTimer?.invalidate()
+            batteryTimer = nil
+            return
+        }
+        // A paused player has no advancing media clock. A suspended app still needs the unplug shortcut.
+        guard batteryTimer == nil else { return }
         let timer = Timer(timeInterval: 1, target: self, selector: #selector(powerChanged), userInfo: nil, repeats: true)
         timer.tolerance = 0.2
-        foregroundBatteryTimer = timer
+        batteryTimer = timer
         RunLoop.main.add(timer, forMode: .common)
     }
     @objc private func didDeactivate() {
-        foregroundBatteryTimer?.invalidate()
-        foregroundBatteryTimer = nil
         powerChanged()
+        updateBatteryTimer(inForeground: false)
     }
     @objc private func playbackFailed() { stop(reason: L("Video interrupted. Keep Awake stopped.")) }
     @objc private func interrupted(_ note: Notification) {
@@ -231,12 +265,14 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
     }
 
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        guard controller === pip else { return }
         attempt = false
-        guard powered, policy.requested else { stop(); return }
+        guard !unplugged, policy.requested else { stop(); return }
         status(L("PiP is on. Swipe up to go Home or switch apps."))
         Diagnostics.record("pip_started")
     }
     func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+        guard controller === pip else { return }
         attempt = false
         policy.didStopPictureInPicture()
         stop(reason: L("PiP could not start. Stay on this page and try again."))
@@ -244,18 +280,28 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
         logger.error("PiP failed with code \((error as NSError).code)")
     }
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+        guard controller === pip else { return }
+        attempt = false
+        if policy.shouldReopenRestoredPictureInPicture(isUnplugged: unplugged) {
+            status(L("Starting Picture in Picture… Please wait."))
+            attemptStart()
+            return
+        }
         if policy.requested { stopReason = L("PiP closed. Keep Awake stopped.") }
         policy.stop()
-        if let powerObservation {
-            player.removeTimeObserver(powerObservation)
-            self.powerObservation = nil
-        }
+        updateBatteryTimer(inForeground: UIApplication.shared.applicationState == .active)
         player.preventsDisplaySleepDuringVideoPlayback = false
         pip?.canStartPictureInPictureAutomaticallyFromInline = false
         finishStopping()
+        Diagnostics.record("pip_stop_confirmed")
     }
     func pictureInPictureController(_ controller: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
-        completionHandler(true)
+        if controller === pip {
+            policy.willRestorePictureInPicture()
+            completionHandler(true)
+        } else {
+            completionHandler(false)
+        }
     }
 }
 

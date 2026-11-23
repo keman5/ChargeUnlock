@@ -60,12 +60,17 @@ case "$MODE" in
   "$CACHE/iOS/GenerateMedia" "$ROOT/iOS/Resources/KeepAwake.mp4"
   DESTINATION="generic/platform=iOS"
   if [[ "$MODE" == ios-install ]]; then DESTINATION="id=$DEVICE"; fi
-  run_child xcrun xcodebuild -project "$ROOT/iOS/ChargeUnlock.xcodeproj" -scheme ChargeUnlock -configuration Debug -destination "$DESTINATION" -destination-timeout 20 -derivedDataPath "$CACHE/iOS" "SYMROOT=$CACHE/iOS/Build/Products" "OBJROOT=$CACHE/iOS/Build/Intermediates.noindex" -allowProvisioningUpdates -allowProvisioningDeviceRegistration build
   APP="$CACHE/iOS/Build/Products/Debug-iphoneos/ChargeUnlock.app"
+  BASE_BUILD="$(awk '$1 == "CURRENT_PROJECT_VERSION" { print $3 }' "$ROOT/iOS/Config.xcconfig")"
+  LAST_BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist" 2>/dev/null || true)"
+  [[ "$BASE_BUILD" =~ ^[1-9][0-9]*$ ]] || { echo 'Invalid base build number'; exit 2; }
+  if [[ ! "$LAST_BUILD" =~ ^[1-9][0-9]*$ ]] || (( LAST_BUILD < BASE_BUILD )); then LAST_BUILD="$BASE_BUILD"; fi
+  run_child xcrun xcodebuild -project "$ROOT/iOS/ChargeUnlock.xcodeproj" -scheme ChargeUnlock -configuration Debug -destination "$DESTINATION" -destination-timeout 20 -derivedDataPath "$CACHE/iOS" "SYMROOT=$CACHE/iOS/Build/Products" "OBJROOT=$CACHE/iOS/Build/Intermediates.noindex" "CURRENT_PROJECT_VERSION=$((LAST_BUILD + 1))" -allowProvisioningUpdates -allowProvisioningDeviceRegistration build
   codesign --verify --deep --strict "$APP"
   if [[ "$MODE" == ios-install ]]; then
     xcrun devicectl device install app --device "$DEVICE" "$APP"
-    xcrun devicectl device process launch --device "$DEVICE" local.chargeunlock.ios
+    rm -rf "$ROOT/.artifacts"
+    xcrun devicectl device process launch --device "$DEVICE" --no-activate local.chargeunlock.ios
   elif [[ "$MODE" == ios-legacy-install ]]; then
     ios-deploy --id "$DEVICE" --bundle "$APP" --timeout 30
   fi
