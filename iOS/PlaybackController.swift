@@ -6,8 +6,8 @@ import CoreImage
 @MainActor
 final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureControllerDelegate {
     static let shared = PlaybackController()
-    let player = AVQueuePlayer()
-    let layer = AVPlayerLayer()
+    private(set) var player = AVQueuePlayer()
+    private(set) var layer = AVPlayerLayer()
     private(set) var message = L("Connect power, then start Keep Awake.")
     private(set) var policy = ChargingPolicy()
     var onChange: (() -> Void)?
@@ -36,10 +36,7 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
     override private init() {
         super.init()
         UIDevice.current.isBatteryMonitoringEnabled = true
-        layer.player = player
-        layer.videoGravity = .resizeAspect
-        player.isMuted = true
-        player.preventsDisplaySleepDuringVideoPlayback = false
+        configurePlaybackSource()
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(powerChanged), name: UIDevice.batteryStateDidChangeNotification, object: nil)
         center.addObserver(self, selector: #selector(powerChanged), name: UIDevice.batteryLevelDidChangeNotification, object: nil)
@@ -48,6 +45,14 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
         center.addObserver(self, selector: #selector(powerChanged), name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
         center.addObserver(self, selector: #selector(interrupted(_:)), name: AVAudioSession.interruptionNotification, object: nil)
         center.addObserver(self, selector: #selector(playbackFailed), name: .AVPlayerItemFailedToPlayToEndTime, object: nil)
+    }
+
+    private func configurePlaybackSource() {
+        layer.player = player
+        layer.videoGravity = .resizeAspect
+        player.isMuted = true
+        player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
+        player.preventsDisplaySleepDuringVideoPlayback = false
     }
 
     func attach() {
@@ -59,7 +64,6 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
         }
         pip = AVPictureInPictureController(contentSource: .init(playerLayer: layer))
         pip?.delegate = self
-        pip?.canStartPictureInPictureAutomaticallyFromInline = true
         pip?.requiresLinearPlayback = true
         observation = pip?.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak self] controller, _ in
             let controllerID = ObjectIdentifier(controller)
@@ -116,7 +120,6 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
             let audio = AVAudioSession.sharedInstance()
             try audio.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
             try audio.setActive(true)
-            pip?.canStartPictureInPictureAutomaticallyFromInline = true
             attempt = false
             looper = AVPlayerLooper(player: player, templateItem: item)
             itemObservation = player.observe(\.status, options: [.new]) { [weak self] _, _ in
@@ -138,12 +141,14 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
     private func attemptStart() {
         guard policy.requested, powered, looper != nil, !attempt, !hasPictureInPicture,
               UIApplication.shared.applicationState == .active,
-              layer.superlayer != nil, pip?.isPictureInPicturePossible == true else { return }
+              layer.superlayer != nil, layer.isReadyForDisplay,
+              let pip, pip.isPictureInPicturePossible else { return }
+        pip.canStartPictureInPictureAutomaticallyFromInline = true
         attempt = true
-        pip?.startPictureInPicture()
+        pip.startPictureInPicture()
     }
 
-    func stop(reason: String = L("Stopped. Your usual Auto-Lock settings apply.")) {
+    func stop(reason: String = L("Stopped. Your usual Auto-Lock settings apply."), resetPlaybackSource: Bool = false) {
         Diagnostics.record("stop_requested")
         preparationID = UUID()
         stopReason = reason
@@ -151,7 +156,10 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
         pip?.canStartPictureInPictureAutomaticallyFromInline = false
         player.preventsDisplaySleepDuringVideoPlayback = false
         updateBatteryTimer(inForeground: UIApplication.shared.applicationState == .active)
-        guard policy.stopping else { finishStopping(); return }
+        guard policy.stopping else {
+            finishStopping(resetPlaybackSource: resetPlaybackSource)
+            return
+        }
         if beganClosing {
             stopFallback?.cancel()
             stopFallback = Task { @MainActor [weak self] in
@@ -172,18 +180,11 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
 
     private func detachPictureInPictureSource() {
         guard policy.stopping else { return }
-        let controller = pip
-        observation = nil
-        suspensionObservation = nil
-        pip = nil
-        controller?.delegate = nil
-        // AVKit ends PiP when its source is no longer available to display.
-        controller?.contentSource = nil
+        finishStopping(resetPlaybackSource: true)
         Diagnostics.record("pip_stop_source_detached")
-        finishStopping()
     }
 
-    private func finishStopping() {
+    private func finishStopping(resetPlaybackSource: Bool = false) {
         stopFallback?.cancel()
         stopFallback = nil
         policy.didStopPictureInPicture()
@@ -194,8 +195,26 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
         itemObservation = nil
         player.removeAllItems()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        if resetPlaybackSource { replacePlaybackSource() }
         status(stopReason)
         endStopTask()
+    }
+
+    private func replacePlaybackSource() {
+        observation = nil
+        suspensionObservation = nil
+        let controller = pip
+        pip = nil
+        controller?.delegate = nil
+        // A forcibly detached PiP session can leave its player layer unavailable to the next session.
+        controller?.contentSource = nil
+        let oldLayer = layer
+        oldLayer.player = nil
+        player = AVQueuePlayer()
+        layer = AVPlayerLayer()
+        configurePlaybackSource()
+        layer.frame = oldLayer.frame
+        oldLayer.superlayer?.replaceSublayer(oldLayer, with: layer)
     }
 
     private func endStopTask() {
@@ -224,6 +243,10 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
         updateBatteryOverlay()
         if policy.shouldStopForUnplug(isUnplugged: unplugged, pictureInPicturePending: hasPictureInPicture || attempt) {
             stop(reason: L("Unplugged. Keep Awake stopped."))
+        } else if !active && policy.pictureInPictureStartTimedOut() {
+            logger.error("PiP start timed out (attempted: \(self.attempt), frame ready: \(self.layer.isReadyForDisplay), possible: \(self.pip?.isPictureInPicturePossible == true))")
+            Diagnostics.record("pip_start_timeout")
+            stop(reason: L("PiP could not start. Stay on this page and try again."), resetPlaybackSource: true)
         } else {
             attemptStart()
         }
@@ -268,6 +291,7 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
         guard controller === pip else { return }
         attempt = false
         guard !unplugged, policy.requested else { stop(); return }
+        policy.didStartPictureInPicture()
         status(L("PiP is on. Swipe up to go Home or switch apps."))
         Diagnostics.record("pip_started")
     }
@@ -275,7 +299,7 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
         guard controller === pip else { return }
         attempt = false
         policy.didStopPictureInPicture()
-        stop(reason: L("PiP could not start. Stay on this page and try again."))
+        stop(reason: L("PiP could not start. Stay on this page and try again."), resetPlaybackSource: true)
         Diagnostics.record("pip_error_\((error as NSError).code)")
         logger.error("PiP failed with code \((error as NSError).code)")
     }

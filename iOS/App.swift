@@ -106,6 +106,9 @@ final class MainViewController: UIViewController {
         cardContent.axis = .vertical
         cardContent.alignment = .center
         cardContent.spacing = 12
+        cardContent.backgroundColor = .secondarySystemGroupedBackground
+        cardContent.isLayoutMarginsRelativeArrangement = true
+        cardContent.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 24, leading: 20, bottom: 24, trailing: 20)
         cardContent.translatesAutoresizingMaskIntoConstraints = false
         let symbol = UIImageView(image: UIImage(systemName: "bolt.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 38, weight: .semibold)))
         symbol.contentMode = .scaleAspectFit
@@ -123,10 +126,10 @@ final class MainViewController: UIViewController {
         cardTitle.accessibilityIdentifier = "chargingCardTitle"
         preview.addSubview(cardContent)
         NSLayoutConstraint.activate([
-            cardContent.leadingAnchor.constraint(equalTo: preview.leadingAnchor, constant: 20),
-            cardContent.trailingAnchor.constraint(equalTo: preview.trailingAnchor, constant: -20),
-            cardContent.topAnchor.constraint(equalTo: preview.topAnchor, constant: 24),
-            cardContent.bottomAnchor.constraint(equalTo: preview.bottomAnchor, constant: -24)
+            cardContent.leadingAnchor.constraint(equalTo: preview.leadingAnchor),
+            cardContent.trailingAnchor.constraint(equalTo: preview.trailingAnchor),
+            cardContent.topAnchor.constraint(equalTo: preview.topAnchor),
+            cardContent.bottomAnchor.constraint(equalTo: preview.bottomAnchor)
         ])
         stack.addArrangedSubview(preview)
         status.font = .preferredFont(forTextStyle: .body)
@@ -182,7 +185,7 @@ final class MainViewController: UIViewController {
         status.text = controller.message
         power.text = "\(controller.powerText) · \(controller.batteryText)"
         let playingInline = controller.policy.requested && !controller.active && !controller.policy.stopping && controller.player.rate > 0
-        controller.layer.isHidden = !playingInline
+        // AVKit uses the same layer for PiP; only change the status card's visibility.
         cardContent.isHidden = playingInline
         if controller.policy.stopping {
             cardTitle.text = L("Stopping Keep Awake")

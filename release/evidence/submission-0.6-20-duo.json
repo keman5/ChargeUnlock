@@ -1,0 +1,164 @@
+{
+  "appId": "6828947154",
+  "version": {
+    "id": "868fc534-0237-4dec-9d38-3fa6eee45cc5",
+    "version": "0.6",
+    "platform": "IOS",
+    "state": "WAITING_FOR_REVIEW",
+    "createdDate": "2026-11-22T17:12:01-08:00"
+  },
+  "reviewDetailConfigured": true,
+  "reviewDetailId": "84b73756-5cb1-45b2-ac47-35d9cbcecd63",
+  "latestSubmission": {
+    "id": "d8abc568-a2f3-488f-a117-a53e86dd1ae1",
+    "state": "WAITING_FOR_REVIEW",
+    "platform": "IOS",
+    "submittedDate": "2026-11-23T02:33:11.67Z"
+  },
+  "reviewState": "WAITING_FOR_REVIEW",
+  "nextAction": "Wait for App Store review outcome.",
+  "build": {
+    "version": "20",
+    "id": "e6a7504d-e46e-426c-a6ce-acbf8f60458b"
+  },
+  "replacesSubmissionId": "e63be75b-bf1b-48c6-9491-974e98e0f0aa",
+  "releaseType": "MANUAL",
+  "duoScreenshots": {
+    "en-US": [
+      {
+        "id": "e3a8ef51-ecf0-4aea-a996-725a7360f95c",
+        "fileName": "PlugLit-0.6-Duo-en-US-outer-guide.jpg",
+        "display": "outer",
+        "size": [
+          1398,
+          2034
+        ],
+        "state": "COMPLETE",
+        "sourceFileChecksum": "9ad7ab6ce43daadfbe9b4fd066b9ec01"
+      },
+      {
+        "id": "09221aa9-b94b-47e2-8a87-135de7ce34c3",
+        "fileName": "PlugLit-0.6-Duo-en-US-inner-guide.jpg",
+        "display": "inner",
+        "size": [
+          2853,
+          2007
+        ],
+        "state": "COMPLETE",
+        "sourceFileChecksum": "0f3e9b36c96a53b1e28af5028a17f556"
+      },
+      {
+        "id": "d8992d5a-ee66-4e46-8950-2a019e1343d5",
+        "fileName": "PlugLit-0.6-Duo-en-US-outer-feedback.jpg",
+        "display": "outer",
+        "size": [
+          1398,
+          2034
+        ],
+        "state": "COMPLETE",
+        "sourceFileChecksum": "5dae35239f22a9ae52198e4a0203abf7"
+      },
+      {
+        "id": "338c46af-9d8b-4737-ab4e-3a1824aaf265",
+        "fileName": "PlugLit-0.6-Duo-en-US-inner-feedback.jpg",
+        "display": "inner",
+        "size": [
+          2853,
+          2007
+        ],
+        "state": "COMPLETE",
+        "sourceFileChecksum": "d418aa913f6138810da06c38408342cc"
+      },
+      {
+        "id": "9d4ad72b-84ee-494a-9877-c9db734ed533",
+        "fileName": "PlugLit-0.6-Duo-en-US-outer-about.jpg",
+        "display": "outer",
+        "size": [
+          1398,
+          2034
+        ],
+        "state": "COMPLETE",
+        "sourceFileChecksum": "733d3cbcf3532712302838ea5203de67"
+      },
+      {
+        "id": "22506476-b994-491e-8825-0240a29fb563",
+        "fileName": "PlugLit-0.6-Duo-en-US-inner-about.jpg",
+        "display": "inner",
+        "size": [
+          2853,
+          2007
+        ],
+        "state": "COMPLETE",
+        "sourceFileChecksum": "9fe0319a1cb3112811d41630e337e6e9"
+      }
+    ],
+    "zh-Hans": [
+      {
+        "id": "40c0de30-c604-426c-8289-1215b5d61d3e",
+        "fileName": "PlugLit-0.6-Duo-zh-Hans-outer-guide.jpg",
+        "display": "outer",
+        "size": [
+          1398,
+          2034
+        ],
+        "state": "COMPLETE",
+        "sourceFileChecksum": "90e7dfb2412d499f638117fa87da558f"
+      },
+      {
+        "id": "922da3c2-a04b-4d09-bccc-f0ad7199dfa4",
+        "fileName": "PlugLit-0.6-Duo-zh-Hans-inner-guide.jpg",
+        "display": "inner",
+        "size": [
+          2853,
+          2007
+        ],
+        "state": "COMPLETE",
+        "sourceFileChecksum": "452cfb6e36d52705214fefe32b7aacc7"
+      },
+      {
+        "id": "cbec5c32-ae31-4428-8279-22b3e935ec8a",
+        "fileName": "PlugLit-0.6-Duo-zh-Hans-outer-feedback.jpg",
+        "display": "outer",
+        "size": [
+          1398,
+          2034
+        ],
+        "state": "COMPLETE",
+        "sourceFileChecksum": "6946bd92cb818e0b9dc4f972ac93d31a"
+      },
+      {
+        "id": "ef7f4fcb-1d03-4f98-9eb6-3c5f8c2b3d5a",
+        "fileName": "PlugLit-0.6-Duo-zh-Hans-inner-feedback.jpg",
+        "display": "inner",
+        "size": [
+          2853,
+          2007
+        ],
+        "state": "COMPLETE",
+        "sourceFileChecksum": "5e18d171f553334ffdb45b47ede89f23"
+      },
+      {
+        "id": "5ae15e4c-4687-4121-9d39-ed1585a23535",
+        "fileName": "PlugLit-0.6-Duo-zh-Hans-outer-about.jpg",
+        "display": "outer",
+        "size": [
+          1398,
+          2034
+        ],
+        "state": "COMPLETE",
+        "sourceFileChecksum": "a7ff9c829dcdeb6c51904c6e58c60640"
+      },
+      {
+        "id": "cc7473c4-5af8-4678-8d33-803acc97bbea",
+        "fileName": "PlugLit-0.6-Duo-zh-Hans-inner-about.jpg",
+        "display": "inner",
+        "size": [
+          2853,
+          2007
+        ],
+        "state": "COMPLETE",
+        "sourceFileChecksum": "9ae3f9e1311631db834b23515fb70233"
+      }
+    ]
+  }
+}

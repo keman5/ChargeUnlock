@@ -46,6 +46,19 @@ struct PolicyCheck {
         policy.didStopPictureInPicture()
         policy.stop()
         assert(!policy.stopping && !policy.requested)
+
+        assert(policy.start(powered: true, now: 100))
+        assert(!policy.pictureInPictureStartTimedOut(now: 105))
+        assert(policy.start(powered: true, now: 105)) // A duplicate start doesn't extend the deadline.
+        assert(policy.pictureInPictureStartTimedOut(now: 106))
+        policy.stop()
+        assert(!policy.pictureInPictureStartTimedOut(now: 107))
+        assert(policy.start(powered: true, now: 107))
+        policy.didStartPictureInPicture()
+        assert(!policy.pictureInPictureStartTimedOut(now: 120))
+        policy.willRestorePictureInPicture()
+        assert(policy.shouldReopenRestoredPictureInPicture(isUnplugged: false, now: 120))
+        assert(policy.pictureInPictureStartTimedOut(now: 126))
         print("PASS: repeat starts, PiP restore, background power checks and unplug or manual stop")
     }
 }

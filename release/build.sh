@@ -105,7 +105,11 @@ elif [[ "$MODE" == appstore-shot-upload ]]; then
 elif [[ "$MODE" == appstore-upload ]]; then
   APP_ID="${ASC_APP_ID:?Set the verified App Store Connect app ID}"
   asc publish appstore --app "$APP_ID" --ipa "$CACHE/PlugLit.ipa" --version "$VERSION" --dry-run --output table
-  asc publish appstore --app "$APP_ID" --ipa "$CACHE/PlugLit.ipa" --version "$VERSION" --wait --confirm
+  if [[ "${2:-}" == --build-only ]]; then
+    asc builds upload --app "$APP_ID" --ipa "$CACHE/PlugLit.ipa" --version "$VERSION" --checksum --wait
+  else
+    asc publish appstore --app "$APP_ID" --ipa "$CACHE/PlugLit.ipa" --version "$VERSION" --wait --confirm
+  fi
 else
   echo 'Usage: release/build.sh [appstore-check|appstore-archive|appstore-upload|appstore-screenshots UDID|appstore-duo-screenshots UDID DISPLAY outer-or-inner|appstore-shot-assets|appstore-shot-upload]' >&2; exit 2
 fi

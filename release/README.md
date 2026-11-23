@@ -1,5 +1,17 @@
 # 电亮 PlugLit 发布
 
+## 0.6（20）补充 Duo 截图后重新提交（2026-11-23 10:33，Asia/Shanghai）
+
+- 经用户确认，在 Edge 撤回旧审核 `e63be75b-bf1b-48c6-9491-974e98e0f0aa`，从素材库将 12 张 iPhone Duo 原生截图加入同一版本。en-US 和 zh-Hans 各六张，依次展示内外屏的指南、反馈和关于页。Apple 回读 12 张均为 `COMPLETE`，尺寸、顺序和校验值与本地一致。
+- 沿用构建 20。提审校验零阻断，英文关键词与副标题重复的提示为非阻断警告。新审核 `d8abc568-a2f3-488f-a117-a53e86dd1ae1` 回读 `WAITING_FOR_REVIEW`，发布方式回读 `MANUAL`。回执见 `release/evidence/submission-0.6-20-duo.json`。
+
+## 0.6（20）已提交审核（2026-11-23 09:20，Asia/Shanghai）
+
+- Xcode 27.1 经根 `build.sh appstore-archive` 完成测试、签名归档和导出，IPA 核验为 0.6（20）。Apple 处理结果为 VALID，构建 ID `e6a7504d-e46e-426c-a6ce-acbf8f60458b`。
+- 在 Edge 保存并回读中英文介绍与更新说明，补充两条充电自动化的设置与停用步骤，以及 iPhone Duo 内外屏适配、画中画恢复和后台拔电处理。沿用已有截图。
+- Edge 提交审核成功。版本 ID `868fc534-0237-4dec-9d38-3fa6eee45cc5`，审核 ID `e63be75b-bf1b-48c6-9491-974e98e0f0aa`，状态为 `WAITING_FOR_REVIEW`，获批后手动发布。回执见 `release/evidence/submission-0.6-20.json`。
+- 沿用当前 174 个销售地区，中国大陆未开放。本轮未实测真机画中画。
+
 ## 副标题与功能定位待同步（2026-10-31）
 
 - 本地英文副标题改为 `Stay Awake While Charging`（25 字符），中文改为 `充电防止自动锁屏，断电恢复原设置`（16 字符）。中英文 0.5 介绍首段及推广文案突出充电常亮、拔电后沿用原有自动锁定设置，保留实际 PiP 机制、快捷指令配置和系统限制说明。
@@ -73,6 +85,7 @@
 - `./build.sh appstore-check`：自检、隐私清单、上架文案与在线 URL 检查、Apple 账户资源检查。
 - `./build.sh appstore-archive`：Release 归档、签名验证并导出 App Store IPA，产物位于 `~/Library/Caches/ChargeUnlock/Release/`。
 - `ASC_APP_ID=<真实AppID> ./build.sh appstore-upload`：先 dry-run，再上传并等待构建处理；**不自动发起审核**。
+- `ASC_APP_ID=<真实AppID> ./build.sh appstore-upload --build-only`：只上传构建并等待 Apple 处理，供在网页关联版本并提交。
 
 App Store 当前元数据存于 `metadata/app-info` 与 `metadata/version/0.5`。审核电话只写入忽略的 `release/contact.local.json`，不公开在官网或仓库。
 
