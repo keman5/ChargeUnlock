@@ -57,7 +57,7 @@ case "$MODE" in
   mkdir -p "$ROOT/iOS/Resources" "$CACHE/iOS"
   printf 'DEVELOPMENT_TEAM = %s\n' "$TEAM" > "$ROOT/iOS/Signing.local.xcconfig"
   xcrun swiftc -parse-as-library "$ROOT/iOS/Tools/GenerateMedia.swift" -o "$CACHE/iOS/GenerateMedia"
-  "$CACHE/iOS/GenerateMedia" "$ROOT/iOS/Resources/KeepAwake.mp4"
+  "$CACHE/iOS/GenerateMedia" "$ROOT/iOS/Resources"
   DESTINATION="generic/platform=iOS"
   if [[ "$MODE" == ios-install ]]; then DESTINATION="id=$DEVICE"; fi
   APP="$CACHE/iOS/Build/Products/Debug-iphoneos/ChargeUnlock.app"
@@ -80,7 +80,7 @@ case "$MODE" in
   "$ROOT/build.sh" test
   mkdir -p "$ROOT/iOS/Resources" "$CACHE/iOS"
   xcrun swiftc -parse-as-library "$ROOT/iOS/Tools/GenerateMedia.swift" -o "$CACHE/iOS/GenerateMedia"
-  "$CACHE/iOS/GenerateMedia" "$ROOT/iOS/Resources/KeepAwake.mp4"
+  "$CACHE/iOS/GenerateMedia" "$ROOT/iOS/Resources"
   run_child xcrun xcodebuild -project "$ROOT/iOS/ChargeUnlock.xcodeproj" -scheme ChargeUnlock -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$CACHE/Simulator" CODE_SIGNING_ALLOWED=NO build
   if [[ "$MODE" == simulator-install ]]; then
     SIMULATOR="${2:?simulator UDID required}"

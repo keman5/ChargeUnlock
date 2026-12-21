@@ -101,7 +101,7 @@ final class MainViewController: UIViewController {
         preview.backgroundColor = .secondarySystemGroupedBackground
         preview.layer.cornerRadius = 20
         preview.clipsToBounds = true
-        preview.layer.addSublayer(controller.layer)
+        preview.layer.addSublayer(controller.previewLayer)
         preview.heightAnchor.constraint(greaterThanOrEqualToConstant: 200).isActive = true
         cardContent.axis = .vertical
         cardContent.alignment = .center
@@ -152,11 +152,12 @@ final class MainViewController: UIViewController {
         toggle.addTarget(self, action: #selector(toggleCharging), for: .touchUpInside)
         toggle.accessibilityIdentifier = "toggleCharging"
         stack.addArrangedSubview(toggle)
+        stack.addArrangedSubview(staticPictureInPictureSetting())
         stack.addArrangedSubview(instructionCard(symbol: "hand.pinch", title: L("PiP window too large?"), body: L("Pinch to resize, then drag to a corner. PlugLit uses the window size remembered by iOS.")))
         controller.onChange = { [weak self] in self?.refresh() }
         refresh()
     }
-    override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); controller.layer.frame = preview.bounds }
+    override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); controller.layoutPreview(in: preview.bounds) }
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         controller.attach()
@@ -184,7 +185,7 @@ final class MainViewController: UIViewController {
     private func refresh() {
         status.text = controller.message
         power.text = "\(controller.powerText) · \(controller.batteryText)"
-        let playingInline = controller.policy.requested && !controller.active && !controller.policy.stopping && controller.player.rate > 0
+        let playingInline = controller.policy.requested && !controller.active && controller.isDisplayingInline
         // AVKit uses the same layer for PiP; only change the status card's visibility.
         cardContent.isHidden = playingInline
         if controller.policy.stopping {
@@ -213,6 +214,43 @@ final class MainViewController: UIViewController {
         Task {
             do { try await controller.start() } catch { status.text = error.localizedDescription }
         }
+    }
+    private func staticPictureInPictureSetting() -> UIView {
+        let title = UILabel()
+        title.text = L("Static Picture in Picture")
+        title.font = .preferredFont(forTextStyle: .headline)
+        title.isAccessibilityElement = false
+        let detail = UILabel()
+        detail.text = L("Shows a still image to reduce playback work. Applies the next time you start Keep Awake.")
+        detail.font = .preferredFont(forTextStyle: .subheadline)
+        detail.textColor = .secondaryLabel
+        for label in [title, detail] {
+            label.numberOfLines = 0
+            label.adjustsFontForContentSizeCategory = true
+        }
+        let control = UISwitch()
+        control.onTintColor = view.tintColor
+        control.isOn = controller.usesStaticPictureInPicture
+        control.accessibilityLabel = title.text
+        control.accessibilityHint = detail.text
+        control.accessibilityIdentifier = "staticPictureInPicture"
+        control.setContentHuggingPriority(.required, for: .horizontal)
+        control.setContentCompressionResistancePriority(.required, for: .horizontal)
+        control.addTarget(self, action: #selector(staticPictureInPictureChanged(_:)), for: .valueChanged)
+        let row = UIStackView(arrangedSubviews: [title, control])
+        row.alignment = .center
+        row.spacing = 12
+        let card = UIStackView(arrangedSubviews: [row, detail])
+        card.axis = .vertical
+        card.spacing = 6
+        card.isLayoutMarginsRelativeArrangement = true
+        card.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16)
+        card.backgroundColor = .secondarySystemGroupedBackground
+        card.layer.cornerRadius = 18
+        return card
+    }
+    @objc private func staticPictureInPictureChanged(_ control: UISwitch) {
+        controller.usesStaticPictureInPicture = control.isOn
     }
     @objc private func showGuide() {
         guard presentedViewController == nil else { return }

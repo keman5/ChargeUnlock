@@ -21,7 +21,7 @@ elif [[ "$MODE" == appstore-archive ]]; then
   "$ROOT/build.sh" appstore-check
   mkdir -p "$ROOT/iOS/Resources"
   xcrun swiftc -parse-as-library "$ROOT/iOS/Tools/GenerateMedia.swift" -o "$CACHE/GenerateMedia"
-  "$CACHE/GenerateMedia" "$ROOT/iOS/Resources/KeepAwake.mp4"
+  "$CACHE/GenerateMedia" "$ROOT/iOS/Resources"
   asc xcode archive --project "$ROOT/iOS/ChargeUnlock.xcodeproj" --scheme ChargeUnlock --configuration Release --archive-path "$CACHE/PlugLit.xcarchive" --overwrite \
     --xcodebuild-flag=-destination --xcodebuild-flag=generic/platform=iOS \
     --xcodebuild-flag=CODE_SIGN_STYLE=Manual --xcodebuild-flag=CODE_SIGN_IDENTITY=Apple\ Distribution \

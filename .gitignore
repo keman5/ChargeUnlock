@@ -6,6 +6,7 @@ xcuserdata/
 iOS/Build/*
 iOS/Signing.local.xcconfig
 iOS/Resources/KeepAwake.mp4
+iOS/Resources/KeepAwakeStatic.mp4
 website/.wrangler/
 website/dist/
 .asc/

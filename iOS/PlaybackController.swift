@@ -6,17 +6,24 @@ import CoreImage
 @MainActor
 final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureControllerDelegate {
     static let shared = PlaybackController()
-    private(set) var player = AVQueuePlayer()
-    private(set) var layer = AVPlayerLayer()
+    let previewLayer = CALayer()
+    private var player = AVQueuePlayer()
+    private var layer = AVPlayerLayer()
     private(set) var message = L("Connect power, then start Keep Awake.")
     private(set) var policy = ChargingPolicy()
     var onChange: (() -> Void)?
+    var usesStaticPictureInPicture: Bool {
+        get { UserDefaults.standard.bool(forKey: "pluglitStaticPictureInPicture") }
+        set { UserDefaults.standard.set(newValue, forKey: "pluglitStaticPictureInPicture") }
+    }
     private let batteryOverlay = BatteryOverlay()
+    private var showsBatteryOverlay = false
     private var preparationID = UUID()
     private var lastBatteryCaption = ""
     private var looper: AVPlayerLooper?
     private var pip: AVPictureInPictureController?
     private var observation: NSKeyValueObservation?
+    private var readyObservation: NSKeyValueObservation?
     private var itemObservation: NSKeyValueObservation?
     private var suspensionObservation: NSKeyValueObservation?
     private var batteryTimer: Timer?
@@ -31,12 +38,14 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
     var batteryText: String { BatteryReading.percentageText(UIDevice.current.batteryLevel) }
     var powerText: String { UIDevice.current.batteryState == .full ? L("Fully charged") : powered ? L("Charging") : L("Not plugged in") }
     var active: Bool { pip?.isPictureInPictureActive == true }
+    var isDisplayingInline: Bool { player.rate > 0 && layer.isReadyForDisplay }
     private var hasPictureInPicture: Bool { active || pip?.isPictureInPictureSuspended == true }
 
     override private init() {
         super.init()
         UIDevice.current.isBatteryMonitoringEnabled = true
         configurePlaybackSource()
+        previewLayer.addSublayer(layer)
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(powerChanged), name: UIDevice.batteryStateDidChangeNotification, object: nil)
         center.addObserver(self, selector: #selector(powerChanged), name: UIDevice.batteryLevelDidChangeNotification, object: nil)
@@ -53,11 +62,29 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
         player.isMuted = true
         player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
         player.preventsDisplaySleepDuringVideoPlayback = false
+        readyObservation = layer.observe(\.isReadyForDisplay, options: [.new]) { [weak self] observedLayer, _ in
+            let layerID = ObjectIdentifier(observedLayer)
+            Task { @MainActor in
+                guard let self, ObjectIdentifier(self.layer) == layerID else { return }
+                self.attemptStart()
+                self.onChange?()
+            }
+        }
     }
 
     func attach() {
         refreshForegroundBattery()
-        guard pip == nil else { attemptStart(); return }
+        configurePictureInPicture()
+        attemptStart()
+    }
+
+    func layoutPreview(in bounds: CGRect) {
+        previewLayer.frame = bounds
+        layer.frame = previewLayer.bounds
+    }
+
+    private func configurePictureInPicture() {
+        guard pip == nil else { return }
         guard AVPictureInPictureController.isPictureInPictureSupported() else {
             status(L("Picture in Picture is unavailable on this device."))
             return
@@ -82,7 +109,6 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
                 self.powerChanged()
             }
         }
-        attemptStart()
     }
 
     func start() async throws {
@@ -90,33 +116,25 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
         guard !policy.stopping else { throw PlaybackError.stopping }
         guard !policy.requested, !hasPictureInPicture else { return }
         guard powered else { throw PlaybackError.notPowered }
-        guard let url = Bundle.main.url(forResource: "KeepAwake", withExtension: "mp4") else { throw PlaybackError.missingVideo }
-        if pip == nil { attach() }
+        let staticPicture = usesStaticPictureInPicture
+        let resource = staticPicture ? "KeepAwakeStatic" : "KeepAwake"
+        guard let url = Bundle.main.url(forResource: resource, withExtension: "mp4") else { throw PlaybackError.missingVideo }
+        configurePictureInPicture()
         let requestID = UUID()
         preparationID = requestID
         _ = policy.start(powered: true)
         updateBatteryTimer(inForeground: UIApplication.shared.applicationState == .active)
         status(L("Preparing charging display…"))
+        showsBatteryOverlay = !staticPicture
         updateBatteryOverlay()
         do {
             let item = AVPlayerItem(url: url)
-            let overlay = batteryOverlay
-            let composition: AVVideoComposition
-            if #available(iOS 16.0, *) {
-                composition = try await AVVideoComposition.videoComposition(with: item.asset, applyingCIFiltersWithHandler: { request in
-                    request.finish(with: overlay.composite(over: request.sourceImage), context: nil)
-                })
-            } else {
-                // Preload metadata so the iOS 15 composition initializer does not block on file loading.
-                _ = try await item.asset.load(.duration, .tracks)
-                composition = AVVideoComposition(asset: item.asset, applyingCIFiltersWithHandler: { request in
-                    request.finish(with: overlay.composite(over: request.sourceImage), context: nil)
-                })
+            if !staticPicture {
+                item.videoComposition = try await batteryComposition(for: item.asset)
             }
             // A stop or unplug during asynchronous preparation must never restart playback.
             guard preparationID == requestID, policy.requested else { return }
             if unplugged { powerChanged(); return }
-            item.videoComposition = composition
             let audio = AVAudioSession.sharedInstance()
             try audio.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
             try audio.setActive(true)
@@ -130,6 +148,7 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
             }
             player.preventsDisplaySleepDuringVideoPlayback = true
             player.play()
+            configurePictureInPicture()
             status(L("Starting Picture in Picture… Please wait."))
             attemptStart()
         } catch {
@@ -138,10 +157,24 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
         }
     }
 
+    private func batteryComposition(for asset: AVAsset) async throws -> AVVideoComposition {
+        let overlay = batteryOverlay
+        if #available(iOS 16.0, *) {
+            return try await AVVideoComposition.videoComposition(with: asset, applyingCIFiltersWithHandler: { request in
+                request.finish(with: overlay.composite(over: request.sourceImage), context: nil)
+            })
+        }
+        // Preload metadata so the iOS 15 composition initializer does not block on file loading.
+        _ = try await asset.load(.duration, .tracks)
+        return AVVideoComposition(asset: asset, applyingCIFiltersWithHandler: { request in
+            request.finish(with: overlay.composite(over: request.sourceImage), context: nil)
+        })
+    }
+
     private func attemptStart() {
         guard policy.requested, powered, looper != nil, !attempt, !hasPictureInPicture,
               UIApplication.shared.applicationState == .active,
-              layer.superlayer != nil, layer.isReadyForDisplay,
+              previewLayer.superlayer != nil, layer.superlayer != nil, layer.isReadyForDisplay,
               let pip, pip.isPictureInPicturePossible else { return }
         pip.canStartPictureInPictureAutomaticallyFromInline = true
         attempt = true
@@ -189,18 +222,22 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
         stopFallback = nil
         policy.didStopPictureInPicture()
         attempt = false
+        showsBatteryOverlay = false
+        player.preventsDisplaySleepDuringVideoPlayback = false
         player.pause()
         looper?.disableLooping()
         looper = nil
         itemObservation = nil
         player.removeAllItems()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        if resetPlaybackSource { replacePlaybackSource() }
+        if resetPlaybackSource {
+            replacePlaybackSource()
+        }
         status(stopReason)
         endStopTask()
     }
 
-    private func replacePlaybackSource() {
+    private func clearPictureInPicture() {
         observation = nil
         suspensionObservation = nil
         let controller = pip
@@ -208,6 +245,11 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
         controller?.delegate = nil
         // A forcibly detached PiP session can leave its player layer unavailable to the next session.
         controller?.contentSource = nil
+    }
+
+    private func replacePlaybackSource() {
+        clearPictureInPicture()
+        readyObservation = nil
         let oldLayer = layer
         oldLayer.player = nil
         player = AVQueuePlayer()
@@ -232,6 +274,7 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
     }
 
     private func updateBatteryOverlay() {
+        guard showsBatteryOverlay else { return }
         let caption = "\(powerText) · \(batteryText)"
         guard caption != lastBatteryCaption else { return }
         lastBatteryCaption = caption
@@ -314,7 +357,6 @@ final class PlaybackController: NSObject, @preconcurrency AVPictureInPictureCont
         if policy.requested { stopReason = L("PiP closed. Keep Awake stopped.") }
         policy.stop()
         updateBatteryTimer(inForeground: UIApplication.shared.applicationState == .active)
-        player.preventsDisplaySleepDuringVideoPlayback = false
         pip?.canStartPictureInPictureAutomaticallyFromInline = false
         finishStopping()
         Diagnostics.record("pip_stop_confirmed")
